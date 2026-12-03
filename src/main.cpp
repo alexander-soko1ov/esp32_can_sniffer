@@ -170,25 +170,6 @@ void loop() {
     sendMcp2515ToSlcan(CAN1, Serial);
   }
 
-  // unsigned long rxId;
-  // byte len;
-  // byte buf[8];
-  // byte out1, out2;
-
-  // out1 = CAN1.readMsgBuf(&rxId, &len, buf);
-
-  // if (out1 == CAN_OK) {
-  //   // Serial.println("CAN1_OK");
-  // }
-
-  // out2 = CAN1.readMsgBuf(&rxId, &len, buf);
-
-  // if (out2 == CAN_OK) {
-  //   // Serial.println("CAN2_OK");
-  // } else {
-  //   // Serial.println("CAN_ERR");
-  // }
-
   // ------------------------------------------------------------
   //      CAN2 interrupt? → enviar SLCAN al Serial1
   // ------------------------------------------------------------
