@@ -4,21 +4,22 @@
 //   Serial1 <---SLCAN---> CAN2 (MCP2515 #2)
 //------------------------------------------------------------
 
-#include <mcp_can.h>
+#include <Arduino.h>
 #include <SPI.h>
+#include <mcp_can.h>
 
 // ------------------------------------------------------------
 // MCP2515 #1  - asociado al USB (Serial)
 // ------------------------------------------------------------
 #define CAN1_CS 5
-#define CAN1_INT 4
+#define CAN1_INT 34
 MCP_CAN CAN1(CAN1_CS);
 
 // ------------------------------------------------------------
 // MCP2515 #2 - asociado a Serial1
 // ------------------------------------------------------------
-#define CAN2_CS 15
-#define CAN2_INT 2
+#define CAN2_CS 21
+#define CAN2_INT 35
 MCP_CAN CAN2(CAN2_CS);
 
 // ------------------------------------------------------------
@@ -36,20 +37,25 @@ String ser1Buffer = "";
 //          VALIDAR SI UNA CADENA ES UN FRAME SLCAN
 // ============================================================
 bool isValidSlcanFrame(const String &cmd) {
-  if (cmd.length() < 1) return false;
+  if (cmd.length() < 1)
+    return false;
 
   char c = cmd.charAt(0);
 
-  if (c == 'O' || c == 'C') return true;
-  if (c == 'S' && cmd.length() == 2) return true;
+  if (c == 'O' || c == 'C')
+    return true;
+  if (c == 'S' && cmd.length() == 2)
+    return true;
 
   if (c == 't' || c == 'r') {
-    if (cmd.length() < 5) return false;
+    if (cmd.length() < 5)
+      return false;
     return true;
   }
 
   if (c == 'T' || c == 'R') {
-    if (cmd.length() < 10) return false;
+    if (cmd.length() < 10)
+      return false;
     return true;
   }
 
@@ -70,13 +76,15 @@ bool sendSlcanToMcp2515(const String &cmd, MCP_CAN &mcp) {
 
   int dlcIndex = ext ? 1 + 8 : 1 + 3;
   int dlc = cmd.charAt(dlcIndex) - '0';
-  if (dlc < 0 || dlc > 8) return false;
+  if (dlc < 0 || dlc > 8)
+    return false;
 
   byte data[8];
   int dataIndex = dlcIndex + 1;
 
   for (int i = 0; i < dlc; i++) {
-    String byteStr = cmd.substring(dataIndex + (i * 2), dataIndex + (i * 2) + 2);
+    String byteStr =
+        cmd.substring(dataIndex + (i * 2), dataIndex + (i * 2) + 2);
     data[i] = strtoul(byteStr.c_str(), NULL, 16);
   }
 
@@ -132,23 +140,23 @@ void setup() {
   SPI.begin();
 
   // MCP2515 #1 → Serial USB
-  if (CAN1.begin(MCP_STDEXT, CAN_500KBPS, MCP_16MHZ) == CAN_OK) {
-    Serial.println("CAN1 OK");
+  if (CAN1.begin(MCP_STDEXT, CAN_500KBPS, MCP_8MHZ) == CAN_OK) {
+    // Serial.println("CAN1 OK");
   } else {
-    Serial.println("CAN1 FAIL");
+    // Serial.println("CAN1 FAIL");
   }
   CAN1.setMode(MCP_NORMAL);
 
   // MCP2515 #2 → Serial1
-  if (CAN2.begin(MCP_STDEXT, CAN_500KBPS, MCP_16MHZ) == CAN_OK) {
-    Serial.println("CAN2 OK");
+  if (CAN2.begin(MCP_STDEXT, CAN_500KBPS, MCP_8MHZ) == CAN_OK) {
+    // Serial.println("CAN2 OK");
   } else {
-    Serial.println("CAN2 FAIL");
+    // Serial.println("CAN2 FAIL");
   }
   CAN2.setMode(MCP_NORMAL);
-  SPI.setClockDivider(SPI_CLOCK_DIV2); 
+  SPI.setClockDivider(SPI_CLOCK_DIV2);
   delay(200);
-  Serial.println("Dual MCP2515 + Dual SLCAN READY");
+  // Serial.println("Dual MCP2515 + Dual SLCAN READY");
 }
 
 // ============================================================
@@ -161,6 +169,25 @@ void loop() {
   if (!digitalRead(CAN1_INT)) {
     sendMcp2515ToSlcan(CAN1, Serial);
   }
+
+  // unsigned long rxId;
+  // byte len;
+  // byte buf[8];
+  // byte out1, out2;
+
+  // out1 = CAN1.readMsgBuf(&rxId, &len, buf);
+
+  // if (out1 == CAN_OK) {
+  //   // Serial.println("CAN1_OK");
+  // }
+
+  // out2 = CAN1.readMsgBuf(&rxId, &len, buf);
+
+  // if (out2 == CAN_OK) {
+  //   // Serial.println("CAN2_OK");
+  // } else {
+  //   // Serial.println("CAN_ERR");
+  // }
 
   // ------------------------------------------------------------
   //      CAN2 interrupt? → enviar SLCAN al Serial1
@@ -180,7 +207,8 @@ void loop() {
         sendSlcanToMcp2515(usbBuffer, CAN1);
       }
       usbBuffer = "";
-    } else usbBuffer += c;
+    } else
+      usbBuffer += c;
   }
 
   // ------------------------------------------------------------
@@ -194,8 +222,7 @@ void loop() {
         sendSlcanToMcp2515(ser1Buffer, CAN2);
       }
       ser1Buffer = "";
-    } else ser1Buffer += c;
+    } else
+      ser1Buffer += c;
   }
-
-  
 }
