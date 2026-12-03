@@ -105,6 +105,14 @@ void sendMcp2515ToSlcan(MCP_CAN &mcp, Stream &out) {
 
   bool ext = (rxId > 0x7FF);
 
+  if (!ext) {
+    return;
+  }
+
+  if (rxId == 0x3ffb20db) {
+    return;
+  }
+
   char frameType = ext ? 'T' : 't';
 
   out.print(frameType);
