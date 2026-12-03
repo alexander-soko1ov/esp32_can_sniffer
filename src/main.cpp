@@ -15,7 +15,8 @@
 #include "freertos/task.h"
 #include "mcp2515.h"
 
-// Частота кварца модулей MCP2515 (в исходном коде был MCP_8MHZ)
+// Частота кварца модулей MCP2515: 8 МГц (MCP2515_OSC_8MHZ или
+// MCP2515_OSC_16MHZ)
 #define MCP_OSC_MHZ MCP2515_OSC_8MHZ
 
 // SPI (VSPI)
@@ -25,6 +26,7 @@
 
 #define CAN1_CS GPIO_NUM_5
 #define CAN1_INT GPIO_NUM_34
+
 #define CAN2_CS GPIO_NUM_21
 #define CAN2_INT GPIO_NUM_35
 
@@ -33,7 +35,7 @@
 #define SER1_UART UART_NUM_1
 #define SERIAL1_RX 16
 #define SERIAL1_TX 17
-#define UART_BAUD 115200
+#define UART_BAUD 921600
 #define UART_RX_BUF 2048
 #define UART_TX_BUF 2048
 
@@ -45,6 +47,7 @@ typedef struct {
   uart_port_t uart;
   char line[SLCAN_MAX_LEN];
   size_t len;
+  bool open; // канал открыт (нормальный режим)
 } channel_t;
 
 static channel_t ch1 = {};
@@ -107,15 +110,38 @@ static bool send_slcan_to_mcp2515(const char *cmd, size_t len, mcp2515_t *can) {
   return mcp2515_send(can, &f) == ESP_OK;
 }
 
+// Ответ SLCAN: \r - успех, \a - ошибка
+static void slcan_reply(channel_t *ch, bool ok) {
+  uart_write_bytes(ch->uart, ok ? "\r" : "\a", 1);
+}
+
 // Обработка одной строки SLCAN (без завершающего \r)
 static void handle_slcan_line(channel_t *ch) {
   if (ch->len < 1)
     return;
   char c = ch->line[0];
-  if (c == 'T' || c == 'R') {
-    send_slcan_to_mcp2515(ch->line, ch->len, &ch->can);
+
+  if (c == 'S' && ch->len == 2 && ch->line[1] >= '0' && ch->line[1] <= '8') {
+    // Скорость меняется только при закрытом канале
+    if (ch->open) {
+      slcan_reply(ch, false);
+      return;
+    }
+    mcp2515_set_config(&ch->can);
+    esp_err_t e =
+        mcp2515_set_bitrate(&ch->can, MCP_OSC_MHZ, ch->line[1] - '0');
+    slcan_reply(ch, e == ESP_OK);
+  } else if (c == 'O') {
+    ch->open = (mcp2515_set_normal(&ch->can) == ESP_OK);
+    slcan_reply(ch, ch->open);
+  } else if (c == 'C') {
+    mcp2515_set_config(&ch->can);
+    ch->open = false;
+    slcan_reply(ch, true);
+  } else if (c == 'T' || c == 'R') {
+    if (ch->open)
+      send_slcan_to_mcp2515(ch->line, ch->len, &ch->can);
   }
-  // O, C, Sx принимаются и игнорируются (как в исходном коде)
 }
 
 // ============================================================
@@ -126,6 +152,8 @@ static void send_mcp2515_to_slcan(channel_t *ch) {
   bool ext = false;
   if (mcp2515_receive(&ch->can, &f, &ext) != ESP_OK)
     return;
+  if (!ch->open)
+    return; // канал закрыт, кадр вычитан и отброшен
   if (!ext)
     return; // только 29-битные
   if (f.id == FILTERED_ID)
@@ -180,18 +208,35 @@ static void uart_setup(uart_port_t port, int tx, int rx) {
   uart_driver_install(port, UART_RX_BUF, UART_TX_BUF, 0, NULL, 0);
 }
 
-static void can_setup(mcp2515_t *can, gpio_num_t cs, gpio_num_t intr) {
-  mcp2515_init(can, SPI3_HOST, cs, intr);
-  mcp2515_set_bitrate_500k(can, MCP_OSC_MHZ);
+// Диагностика: при старте шлёт в UART1 строку с состоянием чипа.
+// Формат: "DBG CANx init=.. normal=.. STAT=.. CNF=.. INT=.."
+static void can_setup(mcp2515_t *can, gpio_num_t cs, gpio_num_t intr,
+                      const char *name) {
+  esp_err_t e1 = mcp2515_init(can, SPI3_HOST, cs, intr);
+  mcp2515_set_bitrate(can, MCP_OSC_MHZ, 6); // по умолчанию 500 kbit/s
   mcp2515_accept_extended_only(can);
-  mcp2515_set_normal(can);
+  esp_err_t e2 = mcp2515_set_normal(can);
+
+  char msg[96];
+  int n =
+      snprintf(msg, sizeof(msg),
+               "DBG %s init=%d normal=%d STAT=%02X CNF=%02X%02X%02X INT=%d\r\n",
+               name, (int)e1, (int)e2, mcp2515_read_reg(can, 0x0E),
+               mcp2515_read_reg(can, 0x2A), mcp2515_read_reg(can, 0x29),
+               mcp2515_read_reg(can, 0x28), gpio_get_level(intr));
+  uart_write_bytes(USB_UART, msg, n);
 }
 
 extern "C" void app_main(void) {
-  uart_setup(USB_UART, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+  // При CONFIG_ESP_CONSOLE_NONE пины UART0 не маршрутизируются автоматически,
+  // поэтому задаём их явно (U0TXD=GPIO1, U0RXD=GPIO3, выход CH340 по USB).
+  uart_setup(USB_UART, 1, 3);
   uart_setup(SER1_UART, SERIAL1_TX, SERIAL1_RX);
   ch1.uart = USB_UART;
   ch2.uart = SER1_UART;
+  // По умолчанию каналы открыты на 500k, как в прежней прошивке
+  ch1.open = true;
+  ch2.open = true;
 
   spi_bus_config_t bus = {};
   bus.mosi_io_num = PIN_MOSI;
@@ -202,8 +247,8 @@ extern "C" void app_main(void) {
   bus.max_transfer_sz = 32;
   spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_DISABLED);
 
-  can_setup(&ch1.can, CAN1_CS, CAN1_INT);
-  can_setup(&ch2.can, CAN2_CS, CAN2_INT);
+  can_setup(&ch1.can, CAN1_CS, CAN1_INT, "CAN1");
+  can_setup(&ch2.can, CAN2_CS, CAN2_INT, "CAN2");
 
   vTaskDelay(pdMS_TO_TICKS(200));
 

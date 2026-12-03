@@ -132,20 +132,75 @@ esp_err_t mcp2515_init(mcp2515_t *dev, spi_host_device_t host, gpio_num_t cs,
   return set_mode(dev, MODE_CONFIG);
 }
 
-esp_err_t mcp2515_set_bitrate_500k(mcp2515_t *dev, int osc_mhz) {
+struct cnf_t {
   uint8_t cnf1, cnf2, cnf3;
-  if (osc_mhz == MCP2515_OSC_8MHZ) {
-    cnf1 = 0x00;
-    cnf2 = 0x90;
-    cnf3 = 0x02;
-  } else if (osc_mhz == MCP2515_OSC_8MHZ) {
-    cnf1 = 0x00;
-    cnf2 = 0xF0;
-    cnf3 = 0x86;
-  } else {
-    return ESP_ERR_INVALID_ARG;
+};
+
+// Скорости SLCAN S0..S8, бит/с
+static const uint32_t SLCAN_BITRATES[9] = {10000,  20000,  50000,  100000, 125000,
+                                           250000, 500000, 800000, 1000000};
+
+// Расчёт CNF1..3 по частоте кварца и скорости.
+//   TQ = 2*(BRP+1)/Fosc, бит = N*TQ, N = SYNC(1)+PROP+PS1+PS2.
+// Перебираются BRP (0..63) и N (8..25), нужна точная скорость:
+//   Fosc = 2*(BRP+1)*N*bitrate.
+// Выбирается точка выборки (1+PROP+PS1)/N, ближайшая к 87.5%
+// (при равенстве - больший N, то есть мельче разрешение).
+static bool calc_cnf(uint32_t fosc_hz, uint32_t bitrate, cnf_t *out) {
+  if (bitrate == 0)
+    return false;
+  int best_err = 1000; // в десятых долях процента от 87.5%
+  bool found = false;
+  for (int n = 25; n >= 8; n--) {
+    uint64_t div = (uint64_t)2 * n * bitrate;
+    if (fosc_hz % div != 0)
+      continue;
+    uint32_t brp1 = (uint32_t)(fosc_hz / div); // BRP+1
+    if (brp1 < 1 || brp1 > 64)
+      continue;
+    // Цель: точка выборки ~87.5% => PS2 ~ 12.5% от N, минимум 2 TQ
+    int ps2 = (n * 125 + 500) / 1000; // округление
+    if (ps2 < 2)
+      ps2 = 2;
+    if (ps2 > 8)
+      ps2 = 8;
+    int rest = n - 1 - ps2; // PROP + PS1
+    int ps1 = rest / 2;
+    int prop = rest - ps1;
+    if (ps1 < 1 || ps1 > 8 || prop < 1 || prop > 8 || ps2 > ps1 + prop)
+      continue;
+    int sample = (1 + prop + ps1) * 1000 / n;
+    int err = sample > 875 ? sample - 875 : 875 - sample;
+    if (err < best_err) {
+      best_err = err;
+      out->cnf1 = (uint8_t)(brp1 - 1); // SJW=1 (биты 7:6 = 0)
+      out->cnf2 = (uint8_t)(0x80 | ((ps1 - 1) << 3) | (prop - 1)); // BTLMODE=1
+      out->cnf3 = (uint8_t)(ps2 - 1);
+      found = true;
+    }
   }
-  uint8_t v[3] = {cnf3, cnf2, cnf1}; // CNF3, CNF2, CNF1 подряд
+  return found;
+}
+
+// CNF для SLCAN-индекса S0..S8.
+static bool lookup_cnf(int osc_mhz, int idx, cnf_t *out) {
+  if (idx < 0 || idx > 8)
+    return false;
+  if (osc_mhz != MCP2515_OSC_8MHZ && osc_mhz != MCP2515_OSC_16MHZ)
+    return false;
+  // 500k на 8 МГц проверена на железе - оставляем проверенные значения
+  if (osc_mhz == MCP2515_OSC_8MHZ && idx == 6) {
+    *out = {0x00, 0x90, 0x02};
+    return true;
+  }
+  return calc_cnf((uint32_t)osc_mhz * 1000000UL, SLCAN_BITRATES[idx], out);
+}
+
+esp_err_t mcp2515_set_bitrate(mcp2515_t *dev, int osc_mhz, int slcan_idx) {
+  cnf_t c;
+  if (!lookup_cnf(osc_mhz, slcan_idx, &c))
+    return ESP_ERR_NOT_SUPPORTED;
+  uint8_t v[3] = {c.cnf3, c.cnf2, c.cnf1}; // CNF3, CNF2, CNF1 подряд
   return write_regs(dev, REG_CNF3, v, 3);
 }
 
@@ -174,6 +229,10 @@ esp_err_t mcp2515_set_normal(mcp2515_t *dev) {
 }
 esp_err_t mcp2515_set_config(mcp2515_t *dev) {
   return set_mode(dev, MODE_CONFIG);
+}
+
+uint8_t mcp2515_read_reg(mcp2515_t *dev, uint8_t reg) {
+  return read_reg(dev, reg);
 }
 
 bool mcp2515_irq_pending(const mcp2515_t *dev) {

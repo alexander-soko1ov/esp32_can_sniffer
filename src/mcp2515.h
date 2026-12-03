@@ -28,8 +28,10 @@ typedef struct {
 esp_err_t mcp2515_init(mcp2515_t *dev, spi_host_device_t host, gpio_num_t cs,
                        gpio_num_t intr);
 
-// Настройка битрейта (500 kbit/s) для кварца osc_mhz.
-esp_err_t mcp2515_set_bitrate_500k(mcp2515_t *dev, int osc_mhz);
+// Скорость по индексу SLCAN: 0=10k 1=20k 2=50k 3=100k 4=125k 5=250k 6=500k
+// 7=800k 8=1M. ESP_ERR_NOT_SUPPORTED, если недоступна для данного кварца.
+// Чип должен быть в режиме конфигурации.
+esp_err_t mcp2515_set_bitrate(mcp2515_t *dev, int osc_mhz, int slcan_idx);
 
 // Режимы работы
 esp_err_t mcp2515_set_normal(mcp2515_t *dev);
@@ -37,6 +39,9 @@ esp_err_t mcp2515_set_config(mcp2515_t *dev);
 
 // Приём только расширенных (29 бит) кадров: маска/фильтры для EXIDE
 esp_err_t mcp2515_accept_extended_only(mcp2515_t *dev);
+
+// Чтение регистра (для диагностики)
+uint8_t mcp2515_read_reg(mcp2515_t *dev, uint8_t reg);
 
 // true, если ножка INT в низком уровне (есть принятый кадр)
 bool mcp2515_irq_pending(const mcp2515_t *dev);

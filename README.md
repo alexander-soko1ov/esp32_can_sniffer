@@ -1,6 +1,6 @@
 # esp32_dual_serial_and_mcp2515
 
-Dual MCP2515 (16 MHz) + Dual SLCAN  for ESP32
+Dual MCP2515 (8 MHz) + Dual SLCAN  for ESP32
 ---------------------------------------------------
 
 USB  <---SLCAN--->  CAN1 (MCP2515 #1)
@@ -13,7 +13,7 @@ This project provides firmware for an ESP32 that bridges two MCP2515 CAN control
 - MCP2515 #2 <-> Serial1 (Hardware UART1) — for a second serial/CAN endpoint
 
 Features
-- Two independent MCP2515 controllers (16 MHz crystal)
+- Two independent MCP2515 controllers (8 MHz crystal)
 - Each MCP2515 uses the shared SPI bus but separate CS and INT pins
 - Converts between SLCAN frames and MCP2515 CAN frames in both directions
 - Default CAN bitrate: 500 kbps (set in code)
@@ -81,7 +81,7 @@ Usage examples
 - Connect another serial terminal or device to Serial1 pins (16/17) at 115200 to talk SLCAN to CAN2.
 
 Troubleshooting
-- If CAN modules don't initialize: check SPI wiring, CS pins, and that MCP_16MHZ constant matches the module's crystal (16 MHz).
+- If CAN modules don't initialize: check SPI wiring, CS pins, and that MCP_OSC_MHZ in src/main.cpp matches the module's crystal (8 MHz).
 - If you see garbled serial data: check baud rates and wiring, ensure TX/RX cross (TX->RX, RX->TX).
 
 
