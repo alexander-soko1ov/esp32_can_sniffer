@@ -51,9 +51,6 @@ int64_t mcp2515_last_spi_us(void) { return s_last_spi_us; }
 
 static esp_err_t xfer(mcp2515_t *d, const uint8_t *tx, uint8_t *rx,
                       size_t len) {
-  // Индикация SPI-обмена: светодиод зажигается, гасит главный цикл
-  s_last_spi_us = esp_timer_get_time();
-  gpio_set_level(LED_PIN, 1);
   spi_transaction_t t = {};
   t.length = len * 8;
   t.tx_buffer = tx;

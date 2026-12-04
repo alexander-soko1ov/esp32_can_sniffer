@@ -43,9 +43,10 @@
 #define SLCAN_MAX_LEN 40
 #define FILTERED_ID 0x3FFB20DBUL
 
-// Светодиод SPI-активности: GPIO2 (onboard LED)
-#define LED_PIN     GPIO_NUM_2
-#define LED_HOLD_US 100000   // гаснет через 100 мс после последней транзакции
+// Светодиод CAN-активности: GPIO2 (onboard LED)
+// Зажигается на 10 мс по приходу INT от любого MCP2515.
+#define LED_PIN      GPIO_NUM_2
+#define LED_HOLD_US  10000
 
 typedef struct {
   mcp2515_t can;
@@ -151,11 +152,19 @@ static void handle_slcan_line(channel_t *ch) {
 // ============================================================
 //   MCP2515 -> SLCAN
 // ============================================================
+static int64_t g_led_off_us = 0;
+
+static void led_pulse(void) {
+  gpio_set_level(LED_PIN, 1);
+  g_led_off_us = esp_timer_get_time() + LED_HOLD_US;
+}
+
 static void send_mcp2515_to_slcan(channel_t *ch) {
   mcp2515_frame_t f;
   bool ext = false;
   if (mcp2515_receive(&ch->can, &f, &ext) != ESP_OK)
     return;
+  led_pulse(); // кадр реально принят — зажигаем LED
   if (!ch->open)
     return; // канал закрыт, кадр вычитан и отброшен
   if (!ext)
@@ -262,15 +271,20 @@ extern "C" void app_main(void) {
 
   vTaskDelay(pdMS_TO_TICKS(200));
 
+  static int64_t led_off_us = 0;
+  (void)led_off_us; // используется через g_led_off_us
+
   while (true) {
     if (mcp2515_irq_pending(&ch1.can))
       send_mcp2515_to_slcan(&ch1);
     if (mcp2515_irq_pending(&ch2.can))
       send_mcp2515_to_slcan(&ch2);
+    if (g_led_off_us && esp_timer_get_time() >= g_led_off_us) {
+      gpio_set_level(LED_PIN, 0);
+      g_led_off_us = 0;
+    }
     poll_uart(&ch1);
     poll_uart(&ch2);
-    if (esp_timer_get_time() - mcp2515_last_spi_us() > LED_HOLD_US)
-      gpio_set_level(LED_PIN, 0);
     vTaskDelay(1);
   }
 }
