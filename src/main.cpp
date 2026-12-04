@@ -11,6 +11,7 @@
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "driver/uart.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mcp2515.h"
@@ -41,6 +42,10 @@
 
 #define SLCAN_MAX_LEN 40
 #define FILTERED_ID 0x3FFB20DBUL
+
+// Светодиод SPI-активности: GPIO2 (onboard LED)
+#define LED_PIN     GPIO_NUM_2
+#define LED_HOLD_US 100000   // гаснет через 100 мс после последней транзакции
 
 typedef struct {
   mcp2515_t can;
@@ -128,8 +133,7 @@ static void handle_slcan_line(channel_t *ch) {
       return;
     }
     mcp2515_set_config(&ch->can);
-    esp_err_t e =
-        mcp2515_set_bitrate(&ch->can, MCP_OSC_MHZ, ch->line[1] - '0');
+    esp_err_t e = mcp2515_set_bitrate(&ch->can, MCP_OSC_MHZ, ch->line[1] - '0');
     slcan_reply(ch, e == ESP_OK);
   } else if (c == 'O') {
     ch->open = (mcp2515_set_normal(&ch->can) == ESP_OK);
@@ -247,6 +251,12 @@ extern "C" void app_main(void) {
   bus.max_transfer_sz = 32;
   spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_DISABLED);
 
+  // Настраиваем пин LED до первых SPI-транзакций: xfer() зажигает его
+  gpio_config_t led = {};
+  led.pin_bit_mask = 1ULL << LED_PIN;
+  led.mode = GPIO_MODE_OUTPUT;
+  gpio_config(&led);
+
   can_setup(&ch1.can, CAN1_CS, CAN1_INT, "CAN1");
   can_setup(&ch2.can, CAN2_CS, CAN2_INT, "CAN2");
 
@@ -259,6 +269,8 @@ extern "C" void app_main(void) {
       send_mcp2515_to_slcan(&ch2);
     poll_uart(&ch1);
     poll_uart(&ch2);
+    if (esp_timer_get_time() - mcp2515_last_spi_us() > LED_HOLD_US)
+      gpio_set_level(LED_PIN, 0);
     vTaskDelay(1);
   }
 }
