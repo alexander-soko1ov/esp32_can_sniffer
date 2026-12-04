@@ -140,43 +140,61 @@ struct cnf_t {
 static const uint32_t SLCAN_BITRATES[9] = {10000,  20000,  50000,  100000, 125000,
                                            250000, 500000, 800000, 1000000};
 
+// Ограничения по даташиту MCP2515 (DS20001801J, раздел 5):
+//   SyncSeg = 1 TQ, PropSeg 1..8, PS1 1..8, PS2 2..8 (IPT = 2 TQ),
+//   PropSeg + PS1 >= PS2, PropSeg + PS1 >= TDELAY (1-2 TQ), PS2 > SJW.
+// Число TQ в бите: 1 + PropSeg + PS1 + PS2 = 5..25 (практически 8..25).
+#define CNF_SJW 1             // 1 TQ (CNF1[7:6] = SJW-1 = 0)
+#define CNF_TQ_MIN 8
+#define CNF_TQ_MAX 25
+#define CNF_SAMPLE_TARGET 750 // целевая точка выборки, 1/1000 бита (75%)
+#define CNF_SAMPLE_MIN 625    // допустимый диапазон 62.5%..87.5%
+#define CNF_SAMPLE_MAX 875
+
 // Расчёт CNF1..3 по частоте кварца и скорости.
-//   TQ = 2*(BRP+1)/Fosc, бит = N*TQ, N = SYNC(1)+PROP+PS1+PS2.
-// Перебираются BRP (0..63) и N (8..25), нужна точная скорость:
-//   Fosc = 2*(BRP+1)*N*bitrate.
-// Выбирается точка выборки (1+PROP+PS1)/N, ближайшая к 87.5%
-// (при равенстве - больший N, то есть мельче разрешение).
+//   TQ = 2*BRP/Fosc, где BRP = CNF1[5:0] + 1 (формула 5-2 даташита).
+//   Бит = N*TQ, N = 1 + PropSeg + PS1 + PS2.
+// Перебираются N (8..25) и BRP (1..64), нужна точная скорость:
+//   Fosc = 2*BRP*N*bitrate.
+// Для каждого N точка выборки (1+PropSeg+PS1)/N подбирается ближе к 75%
+// (в пределах 62.5..87.5%). Из всех N выбирается вариант с точкой выборки,
+// ближайшей к цели; при равенстве - с большим N (точнее разрешение).
 static bool calc_cnf(uint32_t fosc_hz, uint32_t bitrate, cnf_t *out) {
   if (bitrate == 0)
     return false;
-  int best_err = 1000; // в десятых долях процента от 87.5%
+  int best_err = 1000;
   bool found = false;
-  for (int n = 25; n >= 8; n--) {
+  for (int n = CNF_TQ_MAX; n >= CNF_TQ_MIN; n--) {
     uint64_t div = (uint64_t)2 * n * bitrate;
     if (fosc_hz % div != 0)
       continue;
-    uint32_t brp1 = (uint32_t)(fosc_hz / div); // BRP+1
-    if (brp1 < 1 || brp1 > 64)
+    uint32_t brp = (uint32_t)(fosc_hz / div); // BRP = CNF1[5:0] + 1
+    if (brp < 1 || brp > 64)
       continue;
-    // Цель: точка выборки ~87.5% => PS2 ~ 12.5% от N, минимум 2 TQ
-    int ps2 = (n * 125 + 500) / 1000; // округление
-    if (ps2 < 2)
-      ps2 = 2;
-    if (ps2 > 8)
-      ps2 = 8;
-    int rest = n - 1 - ps2; // PROP + PS1
-    int ps1 = rest / 2;
-    int prop = rest - ps1;
-    if (ps1 < 1 || ps1 > 8 || prop < 1 || prop > 8 || ps2 > ps1 + prop)
-      continue;
-    int sample = (1 + prop + ps1) * 1000 / n;
-    int err = sample > 875 ? sample - 875 : 875 - sample;
-    if (err < best_err) {
-      best_err = err;
-      out->cnf1 = (uint8_t)(brp1 - 1); // SJW=1 (биты 7:6 = 0)
-      out->cnf2 = (uint8_t)(0x80 | ((ps1 - 1) << 3) | (prop - 1)); // BTLMODE=1
-      out->cnf3 = (uint8_t)(ps2 - 1);
-      found = true;
+    // Перебор PS2: берём вариант с точкой выборки, ближайшей к цели
+    for (int ps2 = 2; ps2 <= 8; ps2++) {
+      if (ps2 <= CNF_SJW)
+        continue;
+      int rest = n - 1 - ps2; // PropSeg + PS1
+      if (rest < 2 || rest < ps2) // PropSeg+PS1 >= TDELAY(2), >= PS2
+        continue;
+      int ps1 = rest / 2;
+      int prop = rest - ps1;
+      if (ps1 < 1 || ps1 > 8 || prop < 1 || prop > 8)
+        continue;
+      int sample = (1 + prop + ps1) * 1000 / n;
+      if (sample < CNF_SAMPLE_MIN || sample > CNF_SAMPLE_MAX)
+        continue;
+      int err = sample > CNF_SAMPLE_TARGET ? sample - CNF_SAMPLE_TARGET
+                                           : CNF_SAMPLE_TARGET - sample;
+      if (err < best_err) {
+        best_err = err;
+        out->cnf1 = (uint8_t)(brp - 1); // SJW = 1 TQ (биты 7:6 = 0)
+        // BTLMODE=1 (PS2 из CNF3), SAM=0, PHSEG1, PRSEG
+        out->cnf2 = (uint8_t)(0x80 | ((ps1 - 1) << 3) | (prop - 1));
+        out->cnf3 = (uint8_t)(ps2 - 1);
+        found = true;
+      }
     }
   }
   return found;
