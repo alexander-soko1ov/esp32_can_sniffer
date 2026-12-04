@@ -45,8 +45,8 @@
 
 // Светодиод CAN-активности: GPIO2 (onboard LED)
 // Зажигается на 10 мс по приходу INT от любого MCP2515.
-#define LED_PIN      GPIO_NUM_2
-#define LED_HOLD_US  10000
+#define LED_PIN GPIO_NUM_2
+#define LED_HOLD_US 10000
 
 typedef struct {
   mcp2515_t can;
@@ -245,8 +245,8 @@ extern "C" void app_main(void) {
   // поэтому задаём их явно (U0TXD=GPIO1, U0RXD=GPIO3, выход CH340 по USB).
   uart_setup(USB_UART, 1, 3);
   uart_setup(SER1_UART, SERIAL1_TX, SERIAL1_RX);
-  ch1.uart = USB_UART;
-  ch2.uart = SER1_UART;
+  // ch1.uart = USB_UART;
+  ch1.uart = SER1_UART;
   // По умолчанию каналы открыты на 500k, как в прежней прошивке
   ch1.open = true;
   ch2.open = true;
