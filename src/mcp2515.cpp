@@ -4,6 +4,10 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_timer.h"
+
+// Пин светодиода ( onboard LED большинства плат ESP32 )
+#define LED_PIN GPIO_NUM_2
 
 // --- Команды SPI ---
 #define CMD_RESET 0xC0
@@ -40,8 +44,16 @@
 // Расширенный ID: SIDH SIDL EID8 EID0
 #define SIDL_EXIDE 0x08
 
+// Время последней SPI-транзакции (мкс) для индикации светодиодом
+static volatile int64_t s_last_spi_us = 0;
+
+int64_t mcp2515_last_spi_us(void) { return s_last_spi_us; }
+
 static esp_err_t xfer(mcp2515_t *d, const uint8_t *tx, uint8_t *rx,
                       size_t len) {
+  // Индикация SPI-обмена: светодиод зажигается, гасит главный цикл
+  s_last_spi_us = esp_timer_get_time();
+  gpio_set_level(LED_PIN, 1);
   spi_transaction_t t = {};
   t.length = len * 8;
   t.tx_buffer = tx;

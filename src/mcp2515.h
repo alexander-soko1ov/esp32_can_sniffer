@@ -49,6 +49,9 @@ bool mcp2515_irq_pending(const mcp2515_t *dev);
 // Отправка расширенного кадра (29 бит). ESP_OK или ESP_ERR_TIMEOUT.
 esp_err_t mcp2515_send(mcp2515_t *dev, const mcp2515_frame_t *frame);
 
+// Время (мкс, esp_timer) последней SPI-транзакции - для светодиода
+int64_t mcp2515_last_spi_us(void);
+
 // Чтение кадра из RXB0/RXB1. ESP_ERR_NOT_FOUND, если буферы пусты.
 esp_err_t mcp2515_receive(mcp2515_t *dev, mcp2515_frame_t *frame,
                           bool *is_extended);
